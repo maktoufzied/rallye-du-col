@@ -99,4 +99,10 @@ Run the built-in test, which plays the real app with simulated keys and the auto
 "./Rallye du Col.app/Contents/MacOS/Rallye" --selftest
 ```
 
+## License
+
+[MIT](LICENSE)
+
+---
+
 Une version française des commandes se trouve dans [LISEZMOI.md](LISEZMOI.md).
