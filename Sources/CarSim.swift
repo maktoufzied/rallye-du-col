@@ -32,6 +32,7 @@ final class CarSim {
     var dirt: Float = 0.12, impact: Float = 0, airTime: Float = 0
     var roadIndex = 0
     var frozen = false
+    var rivals: [Rival] = [], bumps = 0
     static let ratios: [Float] = [0, 13.2, 9.0, 6.6, 5.1, 4.1, 3.4]
 
     var fwd: F3 { q.act(F3(1, 0, 0)) }
@@ -48,11 +49,12 @@ final class CarSim {
         place(at: world.startS)
     }
 
-    func place(at s: Float) {
-        let r = world.roadAt(s)
+    func place(at s: Float, side: Float = 0) {
+        var r = world.roadAt(s)
+        if side != 0 { r.p.x -= r.dir.y * side; r.p.z += r.dir.x * side; r.p.y = world.h(r.p.x, r.p.z) }
         roadIndex = Int(s / 2)
         let r2 = world.roadAt(s + 2)
-        let f = normalize(F3(r.dir.x, (r2.p.y - r.p.y) / 2, r.dir.y))
+        let f = normalize(F3(r.dir.x, (r2.p.y - world.roadAt(s).p.y) / 2, r.dir.y))
         let z = normalize(cross(f, F3(0, 1, 0))), y = cross(z, f)
         q = simd_quatf(simd_float3x3(f, y, z))
         pos = r.p + y * (CarSim.comY + 0.10)
@@ -77,7 +79,7 @@ final class CarSim {
     func update(_ dt: Float, _ c: Controls) {
         let n = max(1, Int((dt * 480).rounded()))
         impact *= exp(-dt * 5)
-        for _ in 0..<n { step(dt / Float(n), c) }
+        for k in 0..<n { step(dt / Float(n), c); if !rivals.isEmpty { collideRivals(Float(k) * dt / Float(n), dt / Float(n)) } }
         roadIndex = world.nearest(pos, hint: roadIndex)
         let sp = min(length(vel) / 25, 1)
         dirt = min(1, dirt + dt * sp * 0.0042)
@@ -288,10 +290,11 @@ final class CarSim {
 /// Pilote automatique : sert à la démonstration du menu et aux essais.
 struct AutoPilot {
     var skill: Float = 0.86
+    var lane: Float = 0
     func drive(_ car: CarSim) -> Controls {
         let w = car.world, s = w.road[car.roadIndex].s, v = length(car.vel)
         let look = clampf(4.5 + v * 0.62, 6, 26)
-        let t = w.roadAt(s + look).p - car.pos
+        let g = w.roadAt(s + look), t = g.p + F3(-g.dir.y, 0, g.dir.x) * lane - car.pos
         let ang = atan2(dot(t, car.right), dot(t, car.fwd))
         var c = Controls()
         let maxS = lerp(0.60, 0.17, smooth(3, 40, v))

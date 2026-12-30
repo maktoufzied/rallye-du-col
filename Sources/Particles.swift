@@ -8,15 +8,15 @@ final class Particles {
     struct P { var p: F3; var v: F3; var age: Float; var life: Float; var s0: Float; var s1: Float; var col: F3; var a: Float; var rot: Float; var spin: Float; var kind: Kind; var seed: Float }
     private var items: [P] = []
     private var rng = RNG(5)
-    private var acc: [Float] = [0, 0, 0, 0]
+    private var acc = [Float](repeating: 0, count: 16)
     static let maxCount = 6000
 
     func reset() { items.removeAll(keepingCapacity: true) }
 
     func emit(_ p: P) { if items.count < Particles.maxCount { items.append(p) } }
 
-    func update(dt: Float, car: CarSim, world: World, cam: F3) {
-        let wind = F3(0.9, 0.05, 0.55)
+    /// Poussière, neige ou eau soulevée par une voiture (`k` : 0 pour la sienne, 1 à 3 pour les autres).
+    func spray(dt: Float, car: CarSim, _ k: Int) {
         for i in 0..<4 where car.wheels[i].contact {
             let w = car.wheels[i], slip = min(abs(w.slipSpeed), 22), sp = length(car.vel)
             let surf = w.surface
@@ -27,10 +27,10 @@ final class Particles {
             case .snow: rate = slip * 11 + sp * 3.0
             case .gravel: rate = slip * 9 + sp * 2.7
             }
-            acc[i] += rate * dt
+            acc[k * 4 + i] += rate * dt
             let behind = -car.fwd * 0.28 + F3(0, 0.05, 0)
-            while acc[i] >= 1 {
-                acc[i] -= 1
+            while acc[k * 4 + i] >= 1 {
+                acc[k * 4 + i] -= 1
                 let j = F3(rng.range(-1, 1), rng.range(0, 1), rng.range(-1, 1))
                 let base = w.contactPoint + behind + j * 0.12
                 let kick = car.vel * rng.range(0.05, 0.36) - w.slipVec * rng.range(0.1, 0.42)
@@ -50,6 +50,11 @@ final class Particles {
                 }
             }
         }
+    }
+
+    func update(dt: Float, car: CarSim, others: [CarSim] = [], world: World, cam: F3) {
+        let wind = F3(0.9, 0.05, 0.55)
+        spray(dt: dt, car: car, 0); for (k, o) in others.prefix(3).enumerated() where length(o.pos - cam) < 220 { spray(dt: dt, car: o, k + 1) }
         // Flocons en altitude, aiguilles de mélèze plus bas.
         let high = smooth(225, 320, cam.y)
         let want = high * 900 + (1 - smooth(150, 230, cam.y)) * 70

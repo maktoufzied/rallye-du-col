@@ -49,10 +49,42 @@ The world takes about 3 seconds to generate. Press **Enter** to start, reach the
 | Enter | Start, or resume after a pause |
 | Backspace | Restart the stage |
 | Esc | Pause, then back to the menu |
+| J | Multiplayer, from the title screen |
 | M | Mute |
 | F | Full screen |
 
 macOS game controllers are supported in the code but have not been tested yet: triggers to accelerate and brake, left stick to steer, A for the handbrake.
+
+## Play with friends
+
+Up to 4 players race on the same stage at the same time. One player hosts from inside the game and the others connect straight to that Mac. There is no server, no account and no outside service.
+
+![Four cars racing](docs/multiplayer.jpg)
+
+Everyone needs the same version of the game, on their own Mac.
+
+**Host**
+
+1. Press **J** on the title screen, then choose **Créer une partie**.
+2. If macOS asks whether to accept incoming connections, click **Allow**.
+3. Give your friends the 6-character code. **Copier l'invitation** copies the address and the code.
+4. When everyone is in the lobby, press **Enter**.
+
+**Friends on the same network**
+
+1. Press **J** and type the code.
+2. Click the game in the list. If it is not listed, type the host's address and choose **Rejoindre**.
+
+**Friends somewhere else**
+
+The host clicks **Ouvrir à Internet** in the lobby. The game asks the host's own router to let UDP port 47624 through until the game closes, then shows the address to share. If the router refuses, forward UDP port 47624 to the host's Mac by hand. It cannot work when the internet provider shares one address between several customers; the game says so when it detects it.
+
+Good to know:
+
+- Cars touch each other. After a reset, a car cannot be hit for 3 seconds.
+- **Esc** does not pause a shared race. If the host leaves, the race ends for everyone.
+- Traffic is encrypted with the code, and packets sent without it are ignored. Share the code only with people you want in the game.
+- Multiplayer times do not count for your record.
 
 ## Look behind the rendering
 
@@ -90,6 +122,7 @@ Measured on an M4 Max in low power mode, on battery: about 60 frames per second 
 | `Sources/Meshes.swift`, `Assets2D.swift` | Car, trees, rocks, livery and signs |
 | `Sources/Renderer.swift` | Frame setup and order of the render passes |
 | `Sources/Game.swift`, `HUD.swift` | Race logic, input and interface |
+| `Sources/Net.swift`, `Multi.swift`, `Rivals.swift` | Multiplayer: direct connection, lobby, the other cars |
 | `Sources/Audio.swift` | Synthesized engine, gravel and wind, co-driver voice |
 | `Shaders/` | Metal shaders, compiled when the game starts |
 
@@ -97,6 +130,12 @@ Run the built-in test, which plays the real app with simulated keys and the auto
 
 ```bash
 "./Rallye du Col.app/Contents/MacOS/Rallye" --selftest
+```
+
+Test multiplayer without opening a window: 4 players, simulated packet loss and delay (a few seconds):
+
+```bash
+"./Rallye du Col.app/Contents/MacOS/Rallye" --nettest --loss 0.1 --delay 0.05 --jitter 0.03
 ```
 
 ## License

@@ -26,6 +26,7 @@ enum Effect: Int, CaseIterable {
 }
 
 struct CarPose { var body: M4; var wheels: [M4] }
+struct OtherCar { var pose: CarPose; var prev: CarPose; var pos: F3; var dirt: Float; var brake: Float; var slot: Int }
 struct SceneInput {
     var cam: Camera
     var car: CarPose
@@ -36,6 +37,8 @@ struct SceneInput {
     var brake: Float
     var dt: Float
     var time: Float
+    var slot = 0             // couleur de sa propre voiture
+    var others: [OtherCar] = []
     var cut: Bool            // changement de plan : on oublie l'historique
 }
 
@@ -424,7 +427,7 @@ final class Renderer {
         return v
     }
 
-    private func drawScene(_ e: MTLRenderCommandEncoder, _ v: ViewList, _ sfx: String, _ lodCam: F2, objs: Int, withCar: Bool) {
+    private func drawScene(_ e: MTLRenderCommandEncoder, _ v: ViewList, _ sfx: String, _ lodCam: F2, objs: Int, cars: [Int]) {
         let ib = instBuf[slot]
         if !v.nodes.isEmpty {
             e.setRenderPipelineState(rp["terrain" + sfx]!); e.setVertexBuffer(nodeBuf[slot], offset: v.nodes.lowerBound * 16, index: 2); var lc = F4(lodCam.x, lodCam.y, 0, 0); e.setVertexBytes(&lc, length: 16, index: 3)
@@ -434,7 +437,7 @@ final class Renderer {
         e.setRenderPipelineState(rp["rock" + sfx]!); for i in 0..<4 { for l in 0..<2 { inst(rockM[i][l], v.rock[i][l]) } }
         e.setRenderPipelineState(rp["mesh" + sfx]!); let fb = frameBuf[slot]
         func obj(_ m: GPUMesh, _ k: Int) { let o = objs + k * 256; e.setVertexBuffer(m.vb, offset: 0, index: 2); e.setVertexBuffer(fb, offset: o, index: 3); if sfx != "S" { e.setFragmentBuffer(fb, offset: o, index: 3) }; e.drawIndexedPrimitives(type: .triangle, indexCount: m.count, indexType: .uint32, indexBuffer: m.ib, indexBufferOffset: 0) }
-        if withCar { obj(body, 0); obj(parts, 1); for i in 0..<4 { obj(wheel, 2 + i) } }; obj(props, 6)
+        for c in cars { let k = c * 6; obj(body, k); obj(parts, k + 1); for i in 0..<4 { obj(wheel, k + 2 + i) } }; obj(props, 24)
         e.setRenderPipelineState(rp["tree" + sfx]!); for i in 0..<3 { for l in 0..<2 { inst(treeM[i][l], v.tree[i][l]) } }
         if !v.imp.isEmpty { e.setRenderPipelineState(rp["imp" + sfx]!); e.setVertexBuffer(ib, offset: v.imp.lowerBound * 32, index: 3); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: v.imp.count) }
     }
@@ -482,8 +485,12 @@ final class Renderer {
         let frameOff = 0, reflOff = 4096, objOff = 8192, cascOff = 16384
         fb.contents().storeBytes(of: u, as: FrameU.self); (fb.contents() + reflOff).storeBytes(of: ru, as: FrameU.self)
         for i in 0..<4 { (fb.contents() + cascOff + i * 256).storeBytes(of: casc[i], as: M4.self) }
-        func putObj(_ k: Int, _ m: M4, _ p: M4, _ id: Float) { (fb.contents() + objOff + k * 256).storeBytes(of: ObjU(model: m, prev: hist ? p : m, params: F4(id, 0, 0, 0)), as: ObjU.self) }
-        putObj(0, s.car.body, s.prevCar.body, 1); putObj(1, s.car.body, s.prevCar.body, 2); for i in 0..<4 { putObj(2 + i, s.car.wheels[i], s.prevCar.wheels[i], 3) }; putObj(6, matrix_identity_float4x4, matrix_identity_float4x4, 0)
+        func putObj(_ k: Int, _ m: M4, _ p: M4, _ id: Float, _ c: F3 = F3(0, 0, 0)) { (fb.contents() + objOff + k * 256).storeBytes(of: ObjU(model: m, prev: hist ? p : m, params: F4(id, c.x, c.y, c.z)), as: ObjU.self) }
+        // Chaque voiture : caisse, accessoires, quatre roues ; puis sa couleur, sa saleté et ses feux stop.
+        func putCar(_ c: Int, _ a: CarPose, _ b: CarPose, _ look: F3) { let k = c * 6; putObj(k, a.body, b.body, 1, look); putObj(k + 1, a.body, b.body, 2, look); for i in 0..<4 { putObj(k + 2 + i, a.wheels[i], b.wheels[i], 3, look) } }
+        putCar(0, s.car, s.prevCar, F3(Float(s.slot), s.dirt, s.brake)); putObj(24, matrix_identity_float4x4, matrix_identity_float4x4, 0)
+        for (i, o) in s.others.prefix(3).enumerated() { putCar(i + 1, o.pose, o.prev, F3(Float(o.slot), o.dirt, o.brake)) }
+        func cars(_ far: Float) -> [Int] { (showCar ? [0] : []) + s.others.prefix(3).indices.filter { length(s.others[$0].pos - cam.pos) < far }.map { $0 + 1 } }
 
         let cam2 = F2(cam.pos.x, cam.pos.z), nodes = selectNodes(cam2), mainF = Frustum(u.viewProjNoJ, ortho: false)
         let mainV = gather(mainF, nodes, cam.pos, mode: 0, maxDist: 3600)
@@ -496,20 +503,20 @@ final class Renderer {
         for i in 0..<4 {
             let p = MTLRenderPassDescriptor(); p.depthAttachment.texture = shadow; p.depthAttachment.slice = i; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 1; p.depthAttachment.storeAction = .store
             let e = cb.makeRenderCommandEncoder(descriptor: p)!; bindCommon(e, frameOff); e.setVertexBuffer(fb, offset: cascOff + i * 256, index: 4); e.setDepthStencilState(dsShadow); e.setDepthClipMode(.clamp); e.setDepthBias(0, slopeScale: 1.6, clamp: 0.01)
-            drawScene(e, cv[i], "S", cam2, objs: objOff, withCar: showCar && i < 3); e.endEncoding()
+            drawScene(e, cv[i], "S", cam2, objs: objOff, cars: i < 3 ? cars([40, 90, 220][i]) : []); e.endEncoding()
         }
         mark("ombres")
         // 2. Miroir du lac
         if planar {
             let p = MTLRenderPassDescriptor(); p.colorAttachments[0].texture = refl; p.colorAttachments[0].loadAction = .clear; p.colorAttachments[0].storeAction = .store; p.depthAttachment.texture = reflD; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 0; p.depthAttachment.storeAction = .dontCare
-            let e = cb.makeRenderCommandEncoder(descriptor: p)!; bindCommon(e, reflOff); e.setDepthStencilState(dsWrite); drawScene(e, rv, "F", cam2, objs: objOff, withCar: showCar); e.setDepthStencilState(dsRead); e.setRenderPipelineState(rp["skyF"]!); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
+            let e = cb.makeRenderCommandEncoder(descriptor: p)!; bindCommon(e, reflOff); e.setDepthStencilState(dsWrite); drawScene(e, rv, "F", cam2, objs: objOff, cars: cars(400)); e.setDepthStencilState(dsRead); e.setRenderPipelineState(rp["skyF"]!); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
         }
         mark("miroir")
         // 3. Tampon géométrique
         do {
             let p = MTLRenderPassDescriptor(); for (i, t) in [gAlb!, gNrm!, gMat!, vel!].enumerated() { p.colorAttachments[i].texture = t; p.colorAttachments[i].loadAction = .clear; p.colorAttachments[i].storeAction = .store }
             p.depthAttachment.texture = depth; p.depthAttachment.loadAction = .clear; p.depthAttachment.clearDepth = 0; p.depthAttachment.storeAction = .store
-            let e = cb.makeRenderCommandEncoder(descriptor: p)!; bindCommon(e, frameOff); e.setDepthStencilState(dsWrite); drawScene(e, mainV, "G", cam2, objs: objOff, withCar: showCar)
+            let e = cb.makeRenderCommandEncoder(descriptor: p)!; bindCommon(e, frameOff); e.setDepthStencilState(dsWrite); drawScene(e, mainV, "G", cam2, objs: objOff, cars: cars(900))
             e.setRenderPipelineState(rp["grassG"]!); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 45, instanceCount: 230 * 230)
             e.setDepthStencilState(dsRead); e.setRenderPipelineState(rp["skyG"]!); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
         }

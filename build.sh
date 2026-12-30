@@ -21,6 +21,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.racing-games</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Pour jouer à plusieurs avec les Mac de vos amis.</string>
+<key>NSBonjourServices</key><array><string>_rallyecol._udp</string></array>
 </dict></plist>
 P
 codesign --force --sign - "$APP" 2>/dev/null

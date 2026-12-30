@@ -35,24 +35,42 @@ struct StageProfile: View {
             ZStack(alignment: .topLeading) {
                 area.fill(ink.opacity(0.55)); area.fill(orange).mask(alignment: .leading) { Rectangle().frame(width: x) }
                 ForEach(0..<3, id: \.self) { i in Rectangle().fill(paper.opacity(0.5)).frame(width: 1.5, height: g.size.height).offset(x: g.size.width * CGFloat(i + 1) / 4) }
+                ForEach(m.rows.filter { !$0.me && $0.online }) { r in let i = min(n, Int(CGFloat(r.progress) * CGFloat(n))); if !hs.isEmpty { Circle().fill(team[r.slot % 4]).frame(width: 9, height: 9).offset(x: g.size.width * CGFloat(r.progress) - 4.5, y: pt(i).y - 4.5) } }
                 Circle().fill(paper).frame(width: 11, height: 11).offset(x: x - 5.5, y: y - 5.5)
             }
         }
     }
 }
 
+struct NetActions { var open: () -> Void = {}, close: () -> Void = {}, host: () -> Void = {}, join: (FoundGame?) -> Void = { _ in }, start: () -> Void = {}, leave: () -> Void = {}, lobby: () -> Void = {}, copy: () -> Void = {}, internet: () -> Void = {} }
+private let team: [Color] = [orange, Color(red: 0.24, green: 0.52, blue: 0.96), Color(red: 0.16, green: 0.72, blue: 0.40), gold]
+
+/// Noms au-dessus des voitures des autres joueurs.
+struct TagsView: View {
+    @ObservedObject var m: TagsModel
+    var body: some View {
+        GeometryReader { g in ForEach(m.tags) { t in
+            HStack(spacing: 6) { Rectangle().fill(team[t.slot % 4]).frame(width: 5, height: 18); Text(t.name).font(face(18)); if t.dist > 25 { Text("\(Int(t.dist)) m").font(face(15, .medium)).monospacedDigit().opacity(0.8) } }
+                .padding(.trailing, 7).background(ink.opacity(0.6)).fixedSize().scaleEffect(CGFloat(max(0.7, min(1, 26 / t.dist)))).position(x: g.size.width * CGFloat(t.x), y: g.size.height * CGFloat(t.y) - 12)
+        } }.allowsHitTesting(false)
+    }
+}
+
 struct HUDView: View {
     @ObservedObject var m: HUDModel
-    var toggle: (Int) -> Void = { _ in }, look: (Int) -> Void = { _ in }, debug: (Int) -> Void = { _ in }, quality: (Int) -> Void = { _ in }
+    var toggle: (Int) -> Void = { _ in }, look: (Int) -> Void = { _ in }, debug: (Int) -> Void = { _ in }, quality: (Int) -> Void = { _ in }, net = NetActions()
     var body: some View {
         ZStack {
             switch m.phase {
             case .loading: loading
             case .title: title
+            case .multi: multi
+            case .lobby: lobby
             case .countdown, .race: driving
             case .paused: driving.opacity(0.35); pause
-            case .finished: finished
+            case .finished: if m.rows.isEmpty { finished } else { TagsView(m: m.tags); results }
             }
+            if m.askLeave { leaveBox }
             if m.showLab && m.phase != .loading { HStack { lab; Spacer() }.padding(26) }
         }.foregroundColor(paper).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -67,6 +85,7 @@ struct HUDView: View {
             Text("Spéciale 1, du lac au sommet : 7,5 km, 350 m de dénivelé").font(face(24, .medium)).padding(.top, -10).shadow(color: ink, radius: 6)
             HStack(spacing: 18) {
                 Text("Entrée pour partir").font(face(26)).padding(.horizontal, 22).padding(.vertical, 9).background(orange)
+                Button { net.open() } label: { HStack(spacing: 10) { Text("J").font(face(20)).foregroundColor(gold); Text("Multijoueur").font(face(26)) }.padding(.horizontal, 20).padding(.vertical, 9).background(ink.opacity(0.78)) }.buttonStyle(.plain)
                 if let b = m.best { Text("Record  " + formatTime(b)).font(face(24, .medium)).monospacedDigit().shadow(color: ink, radius: 6) }
             }.padding(.top, 22)
             keysRow.padding(.top, 26)
@@ -78,14 +97,15 @@ struct HUDView: View {
     }
     private var driving: some View {
         ZStack {
+            TagsView(m: m.tags)
             VStack {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(formatTime(m.time)).font(face(46)).monospacedDigit()
-                        if let b = m.best { Text("Record " + formatTime(b)).font(face(18, .medium)).monospacedDigit().opacity(0.85) }
+                        if let b = m.best, m.rows.isEmpty { Text("Record " + formatTime(b)).font(face(18, .medium)).monospacedDigit().opacity(0.85) }
                         if m.penalty > 0 { Text("dont \(Int(m.penalty)) s de pénalité").font(face(18, .medium)).foregroundColor(gold) }
                     }.shadow(color: ink.opacity(0.8), radius: 5, y: 1).opacity(m.showLab ? 0 : 1)
-                    Spacer()
+                    Spacer(); if !m.rows.isEmpty { standings }
                 }
                 Spacer()
                 HStack(alignment: .bottom) {
@@ -126,6 +146,73 @@ struct HUDView: View {
             ForEach(Array(m.splits.enumerated()), id: \.offset) { i, t in HStack { Text(i < 3 ? "Secteur \(i + 1)" : "Arrivée").font(face(22, .medium)).frame(width: 130, alignment: .leading); Text(formatTime(i == 0 ? t : t - m.splits[i - 1])).font(face(22)).monospacedDigit() } }
             Text("Entrée pour rejouer").font(face(24)).padding(.horizontal, 20).padding(.vertical, 8).background(orange).padding(.top, 16); Text("Échap pour le menu").font(face(18, .medium))
         }.padding(40).background(ink.opacity(0.80)); Spacer() }.padding(40)
+    }
+
+    // MARK: Partie en réseau
+
+    private func button(_ t: String, _ c: Color = orange, _ s: CGFloat = 24, _ f: @escaping () -> Void) -> some View { Button(action: f) { Text(t).font(face(s)).lineLimit(1).fixedSize().padding(.horizontal, 18).padding(.vertical, 7).background(c).contentShape(Rectangle()) }.buttonStyle(.plain) }
+    private func field(_ label: String, _ hint: String, _ v: Binding<String>, _ w: CGFloat, _ done: @escaping () -> Void = {}) -> some View {
+        VStack(alignment: .leading, spacing: 3) { Text(label).font(face(18, .medium)).opacity(0.85); TextField(hint, text: v).textFieldStyle(.plain).font(face(24)).foregroundColor(paper).padding(.horizontal, 11).padding(.vertical, 6).frame(width: w).background(paper.opacity(0.14)).onSubmit(done) }
+    }
+    private var multi: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .firstTextBaseline) { Text("Multijoueur").font(face(54)); Spacer(); Text("4 joueurs au plus, sans serveur extérieur").font(face(20, .medium)).opacity(0.85) }
+            field("Votre nom", "Pilote", $m.netName, 280)
+            HStack(alignment: .top, spacing: 34) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Créer").font(face(32)).foregroundColor(gold); Text("Ce Mac héberge la course. Vos amis s'y connectent directement.").font(face(19, .medium)).fixedSize(horizontal: false, vertical: true); button("Créer une partie") { net.host() }
+                }.frame(width: 250, alignment: .leading)
+                Rectangle().fill(paper.opacity(0.25)).frame(width: 1.5, height: 225)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Rejoindre").font(face(32)).foregroundColor(gold)
+                    HStack(alignment: .bottom, spacing: 14) { field("Code", "code de l'hôte", $m.netCode, 150) { if !m.netAddr.isEmpty { net.join(nil) } }; field("Adresse", "192.168.1.20", $m.netAddr, 205) { net.join(nil) }; button("Rejoindre") { net.join(nil) } }
+                    Text(m.found.isEmpty ? "Aucune partie trouvée sur ce réseau pour l'instant." : "Parties trouvées sur ce réseau : entrez le code, puis choisissez.").font(face(18, .medium)).opacity(0.85).padding(.top, 4)
+                    ForEach(m.found.prefix(3)) { g in button(g.name, paper.opacity(0.16), 21) { net.join(g) } }
+                }.frame(width: 525, alignment: .leading)
+            }
+            Text(m.netMsg.isEmpty ? " " : m.netMsg).font(face(21)).foregroundColor(gold).fixedSize(horizontal: false, vertical: true)
+            button("Échap  Menu", paper.opacity(0.16), 19) { net.close() }
+        }.padding(30).frame(width: 910).background(ink.opacity(0.88))
+    }
+    private var lobby: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) { Text("Salon").font(face(54)); Spacer(); Text("Code").font(face(22, .medium)); Text(m.roomCode).font(face(52)).tracking(5).foregroundColor(gold).textSelection(.enabled) }
+            VStack(spacing: 6) { ForEach(0..<NetSession.maxPlayers, id: \.self) { i in
+                let r = m.rows.first { $0.slot == i }
+                HStack(spacing: 14) { Rectangle().fill(team[i].opacity(r == nil ? 0.25 : 1)).frame(width: 9, height: 38); Text(r?.name ?? "Place libre").font(face(26, r == nil ? .medium : .heavy)).opacity(r == nil ? 0.45 : 1); if r?.me == true { Text("vous").font(face(18, .medium)).opacity(0.7) }; Spacer(); Text(r?.detail ?? "").font(face(20, .medium)).monospacedDigit().opacity(0.8) }.padding(.trailing, 14).background(paper.opacity(0.08))
+            } }
+            if m.netHost {
+                HStack(alignment: .firstTextBaseline, spacing: 10) { Text("Même réseau :").font(face(20, .medium)); Text(m.addresses.isEmpty ? "pas de réseau" : m.addresses.prefix(2).joined(separator: "  ou  ")).font(face(22)).textSelection(.enabled) }
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 14) { button(m.internetOn ? "Fermer l'accès Internet" : "Ouvrir à Internet", paper.opacity(0.16), 19) { net.internet() }; Text(m.internet).font(face(m.internetGood ? 22 : 18, m.internetGood ? .heavy : .medium)).foregroundColor(m.internetGood ? paper : gold).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                    if !m.internetOn { Text("Pour un ami ailleurs : votre box laissera passer le jeu vers ce Mac jusqu'à la fin de la partie.").font(face(17, .medium)).opacity(0.75) }
+                }
+                HStack(spacing: 14) { button("Entrée  Partir") { net.start() }; button("Copier l'invitation", paper.opacity(0.16), 21) { net.copy() }; Spacer(); button("Échap  Quitter", paper.opacity(0.16), 19) { net.leave() } }.padding(.top, 6)
+            } else {
+                Text(m.raceOn ? "Une course est en cours. Vous partirez à la prochaine." : "L'hôte va lancer la course.").font(face(22, .medium)); HStack { Spacer(); button("Échap  Quitter", paper.opacity(0.16), 19) { net.leave() } }
+            }
+            if !m.netMsg.isEmpty { Text(m.netMsg).font(face(20)).foregroundColor(gold) }
+        }.padding(32).frame(width: 760).background(ink.opacity(0.88))
+    }
+    private func line(_ r: PlayerRow, _ s: CGFloat) -> some View {
+        HStack(spacing: 10) { Text("\(r.place)").font(face(s)).monospacedDigit().frame(width: s, alignment: .trailing); Rectangle().fill(team[r.slot % 4]).frame(width: 6, height: s * 1.05); Text(r.name).font(face(s, r.me ? .heavy : .medium)).lineLimit(1); Spacer(minLength: 14); Text(r.detail).font(face(s * 0.86, .medium)).monospacedDigit() }.opacity(r.online ? 1 : 0.5).padding(.horizontal, 10).padding(.vertical, 3).background(r.me ? paper.opacity(0.18) : .clear)
+    }
+    private var standings: some View { VStack(spacing: 1) { ForEach(m.rows) { line($0, 21) } }.padding(.vertical, 6).frame(width: 292).background(ink.opacity(0.66)) }
+    private var results: some View {
+        let done = m.rows.allSatisfy { $0.finished || !$0.online }, mine = m.rows.first { $0.me }?.place ?? 1
+        return HStack { VStack(alignment: .leading, spacing: 10) {
+            Text(mine == 1 ? "Première place" : "\(mine)e place").font(face(58)).foregroundColor(gold); Text(formatTime(m.time) + (m.penalty > 0 ? "  dont \(Int(m.penalty)) s de pénalité" : "")).font(face(24, .medium)).monospacedDigit()
+            VStack(spacing: 3) { ForEach(m.rows) { line($0, 27) } }.padding(.vertical, 8)
+            if !done { Text("Les autres terminent la spéciale.").font(face(20, .medium)) }
+            if m.netHost { button("Entrée  Retour au salon") { net.lobby() } } else { Text("L'hôte ramènera tout le monde au salon.").font(face(20, .medium)) }
+            Text("Échap pour quitter la partie").font(face(17, .medium)).opacity(0.8)
+        }.padding(36).frame(width: 520, alignment: .leading).background(ink.opacity(0.82)); Spacer() }.padding(40)
+    }
+    private var leaveBox: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Quitter la partie ?").font(face(46)); Text(m.netHost ? "Vous hébergez la course : elle s'arrêtera pour tout le monde." : "La course continue pendant ce temps.").font(face(22, .medium))
+            HStack(spacing: 12) { button("Entrée  Continuer") { m.askLeave = false }; if m.netHost { button("Retour arrière  Tous au salon", paper.opacity(0.16), 21) { net.lobby() } }; button("Échap  Quitter", paper.opacity(0.16), 21) { net.leave() } }
+        }.padding(36).background(ink.opacity(0.93))
     }
 
     // MARK: Panneau des effets

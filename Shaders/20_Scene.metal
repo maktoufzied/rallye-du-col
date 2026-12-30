@@ -255,23 +255,29 @@ static float dirtMask(float3 lp, float amt, constant Tex& T) {
     for (int i = 0; i < 2; i++) { float2 q = float2(lp.x - (i ? -1.27 : 1.27), lp.y - 0.34); arch = max(arch, smoothstep(0.85, 0.42, length(q + float2(0.22, 0)))); } float rear = smoothstep(-1.6, -2.0, lp.x) * 0.7;
     return saturate((low * 0.9 + arch * 0.7 + rear) * amt * 1.35 + (n - 0.62) * 1.3 * amt + (n2 - 0.5) * 0.35 * amt) * saturate(amt * 3);
 }
+// Couleur de chaque joueur : seules les zones rouges de la livrée changent, le blanc et le noir restent.
+static float3 teamColor(float3 a, float slot) {
+    if (slot < 0.5) return a;
+    const float3 c[4] = {float3(0.787, 0.036, 0.004), float3(0.010, 0.125, 0.62), float3(0.012, 0.36, 0.085), float3(0.78, 0.44, 0.008)};
+    float red = saturate((a.r - max(a.g, a.b)) * 2.2), lum = saturate(a.r / 0.78); return mix(a, c[int(slot)] * lum, smoothstep(0.08, 0.55, red));
+}
 static Surface meshSurface(MV in, constant Obj& O, constant Frame& F, constant Tex& T) {
     Surface s; s.N = normalize(in.N); s.ao = 1; s.metal = in.mat.y; s.rough = in.mat.x; s.sss = in.mat.w * 0.99; s.albedo = in.col.rgb; s.emis = in.mat.z; int id = int(O.params.x); float3 lp = in.lp, ln = normalize(in.LN);
     if (id == 1) {          // carrosserie : livrée projetée par faces
         float2 su = float2((lp.x + 2.16) / 4.38, 1 - (lp.y - 0.10) / 1.46), tu = float2(su.x, (lp.z + 1.02) / 2.04), fu = float2(tu.y, su.y); uint sl; float2 uv; bool side = abs(ln.z) > 0.62;
         if (side) { sl = lp.z > 0 ? 0 : 1; uv = su; } else if (abs(ln.x) > 0.84 || (lp.y < 0.78 && abs(ln.x) > 0.6) || (lp.x < -1.80 && abs(ln.x) > 0.35)) { sl = lp.x > 0 ? 3 : 4; uv = fu; } else { sl = 2; uv = tu; }
-        float4 a = T.livery.sample(sLin, uv, sl, bias(-0.7)), m = T.liveryM.sample(sLin, uv, sl, bias(-0.7)); s.albedo = a.rgb; s.rough = m.g; s.metal = m.b; float glass = m.r;
+        float4 a = T.livery.sample(sLin, uv, sl, bias(-0.7)), m = T.liveryM.sample(sLin, uv, sl, bias(-0.7)); s.albedo = teamColor(a.rgb, O.params.y); s.rough = m.g; s.metal = m.b; float glass = m.r;
         bool well = false; for (int i = 0; i < 2; i++) { float2 q = float2(lp.x - (i ? -1.27 : 1.27), lp.y - 0.355); if (length(q) < 0.415 && abs(lp.z) < 0.905) well = true; }
         if (well || lp.y < 0.235 || (lp.x > 1.86 && lp.y < 0.50 && ln.x < 0.55 && abs(lp.z) < 0.74 && lp.y > 0.31) || (abs(lp.x - 2.0) < 0.06 && lp.y < 0.50 && lp.y > 0.32 && abs(lp.z) < 0.51)) { s.albedo = float3(0.014); s.rough = 0.7; s.metal = 0; glass = 0; s.ao = well ? 0.35 : 0.6; }
         // Optiques
         float hz = abs(lp.z), hy = lp.y - 0.02 * (hz - 0.6); if (lp.x > 1.60 && hy > 0.575 && hy < 0.715 && hz > 0.42 && hz < 0.80 - (2.0 - lp.x) * 0.05) { float2 q = fract(float2(hz * 14, lp.y * 14)) - 0.5; float ed = min(min(hy - 0.575, 0.715 - hy), hz - 0.42); s.albedo = ed < 0.012 ? float3(0.02) : mix(float3(0.55, 0.58, 0.62), float3(0.95), smoothstep(0.4, 0.1, length(q))); s.rough = 0.08; s.metal = 0; s.emis = ed < 0.012 ? 0 : 0.22; glass = 0; }
-        if (lp.x < -1.76 && lp.y > 0.74 && lp.y < 0.93 && hz > 0.50 && hz < 0.80) { float ed = min(min(lp.y - 0.74, 0.93 - lp.y), min(hz - 0.50, 0.8 - hz)); s.albedo = ed < 0.010 ? float3(0.02) : float3(0.55, 0.012, 0.008); s.rough = 0.1; s.metal = 0; s.emis = ed < 0.010 ? 0 : 0.09 + 0.17 * F.carFwd.w; glass = 0; }
+        if (lp.x < -1.76 && lp.y > 0.74 && lp.y < 0.93 && hz > 0.50 && hz < 0.80) { float ed = min(min(lp.y - 0.74, 0.93 - lp.y), min(hz - 0.50, 0.8 - hz)); s.albedo = ed < 0.010 ? float3(0.02) : float3(0.55, 0.012, 0.008); s.rough = 0.1; s.metal = 0; s.emis = ed < 0.010 ? 0 : 0.09 + 0.17 * O.params.w; glass = 0; }
         if (glass > 0.5) { s.albedo = float3(0.012, 0.014, 0.016); s.rough = 0.05; s.metal = 0; }
         else if (on(F, E_NRM)) { float3 fl = float3(hash12(floor(lp.xz * 700)), hash12(floor(lp.xy * 700)), hash12(floor(lp.zy * 700))) - 0.5; s.N = normalize(s.N + fl * 0.025 * exp(-length(in.wp - F.camPos.xyz) * 0.25)); }
-        float d = dirtMask(lp, F.carPos.w, T) * (glass > 0.5 ? 0.45 : 1.0); s.albedo = mix(s.albedo, float3(0.215, 0.158, 0.105), d * 0.9); s.rough = mix(s.rough, 0.88, d); s.metal *= 1 - d; s.emis *= 1 - 0.5 * d;
+        float d = dirtMask(lp, O.params.z, T) * (glass > 0.5 ? 0.45 : 1.0); s.albedo = mix(s.albedo, float3(0.215, 0.158, 0.105), d * 0.9); s.rough = mix(s.rough, 0.88, d); s.metal *= 1 - d; s.emis *= 1 - 0.5 * d;
     } else {
         if (in.col.a < 0.5) { float4 a = T.signs.sample(sLin, in.uv, bias(-0.5)); s.albedo = a.rgb; }
-        if (id == 2 || id == 3) { float d = id == 3 ? saturate(F.carPos.w * 0.9) * (0.35 + 0.65 * T.noise.sample(sRep, lp.xy * 1.7).x) : dirtMask(lp, F.carPos.w, T); s.albedo = mix(s.albedo, float3(0.205, 0.150, 0.10), d * 0.8); s.rough = mix(s.rough, 0.9, d); s.metal *= 1 - d; }
+        if (id == 2 || id == 3) { if (s.emis < 0.01) s.albedo = teamColor(s.albedo, O.params.y); float d = id == 3 ? saturate(O.params.z * 0.9) * (0.35 + 0.65 * T.noise.sample(sRep, lp.xy * 1.7).x) : dirtMask(lp, O.params.z, T); s.albedo = mix(s.albedo, float3(0.205, 0.150, 0.10), d * 0.8); s.rough = mix(s.rough, 0.9, d); s.metal *= 1 - d; }
         else { float n = T.noise.sample(sRep, float2(in.wp.x + in.wp.z, in.wp.y) * 0.7).x; s.albedo *= 0.72 + 0.5 * n; s.rough = saturate(s.rough + (n - 0.5) * 0.25); }
     }
     finish(s, F); return s;

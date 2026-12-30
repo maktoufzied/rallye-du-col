@@ -3,7 +3,9 @@ import AVFoundation
 /// Synthèse sonore en temps réel : moteur, turbo, pétarades, gravier, vent, chocs. Aucun fichier audio.
 final class Audio {
     struct Params { var rpm: Float = 1000; var load: Float = 0; var slip: Float = 0; var speed: Float = 0; var surface: Float = 0; var impact: Float = 0; var gain: Float = 0; var pop: Float = 0 }
+    struct Far { var rpm: Float = 1000; var load: Float = 0; var gain: Float = 0; var pan: Float = 0 }
     private let engine = AVAudioEngine()
+    private let far = UnsafeMutablePointer<Far>.allocate(capacity: 3)
     private let p = UnsafeMutablePointer<Params>.allocate(capacity: 1)
     private let voice = AVSpeechSynthesizer()
     private let frVoice = AVSpeechSynthesisVoice(language: "fr-FR")
@@ -50,6 +52,25 @@ final class Audio {
             return noErr
         }
         engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: fmt)
+        // Moteurs des autres joueurs : même recette allégée, placés à gauche ou à droite selon leur position.
+        far.initialize(repeating: Far(), count: 3); let fq = far; var fs = [Far](repeating: Far(), count: 3), fph = [Float](repeating: 0, count: 3), flp = [Float](repeating: 0, count: 3)
+        let others = AVAudioSourceNode(format: fmt) { _, _, n, abl -> OSStatus in
+            let bufs = UnsafeMutableAudioBufferListPointer(abl), L = bufs[0].mData!.assumingMemoryBound(to: Float.self), R = bufs.count > 1 ? bufs[1].mData!.assumingMemoryBound(to: Float.self) : L
+            for i in 0..<Int(n) { L[i] = 0; if bufs.count > 1 { R[i] = 0 } }
+            let k: Float = 1 - exp(-1 / (rate * 0.05))
+            for c in 0..<3 {
+                let t = fq[c]; if t.gain < 0.001 && fs[c].gain < 0.001 { continue }
+                for i in 0..<Int(n) {
+                    fs[c].rpm += (t.rpm - fs[c].rpm) * k; fs[c].load += (t.load - fs[c].load) * k; fs[c].gain += (t.gain - fs[c].gain) * k; fs[c].pan += (t.pan - fs[c].pan) * k
+                    fph[c] += fs[c].rpm / 60 / rate; if fph[c] > 1000 { fph[c] -= 1000 }; let a = fph[c] * 2 * .pi
+                    let e = tanh((sin(a * 2) * 0.6 + sin(a * 4 + 0.6) * 0.4 + sin(a) * 0.3 + sin(a * 3 + 0.3) * 0.2) * (1.2 + 2.2 * fs[c].load)) * (0.16 + 0.30 * fs[c].load)
+                    flp[c] += (e - flp[c]) * (0.08 + 0.25 * min(fs[c].gain * 2, 1)); let v = flp[c] * fs[c].gain
+                    L[i] += v * (1 - max(0, fs[c].pan) * 0.7); if bufs.count > 1 { R[i] += v * (1 + min(0, fs[c].pan) * 0.7) }
+                }
+            }
+            return noErr
+        }
+        engine.attach(others); engine.connect(others, to: engine.mainMixerNode, format: fmt)
         engine.mainMixerNode.outputVolume = 0.75
         do { try engine.start() } catch { print("Audio indisponible :", error.localizedDescription) }
     }
@@ -61,6 +82,13 @@ final class Audio {
         if lastThrottle > 0.7 && th < 0.2 && car.rpm > 4800 { p.pointee.pop = 1 } else if th < 0.1 && car.rpm > 4300 && Float.random(in: 0...1) < 0.07 { p.pointee.pop = Float.random(in: 0.3...0.9) }
         lastThrottle = th
         p.pointee.rpm = car.rpm; p.pointee.load = th; p.pointee.slip = slip; p.pointee.speed = length(car.vel); p.pointee.surface = soft ? 1 : 0; p.pointee.impact = car.impact; p.pointee.gain = muted ? 0 : active
+    }
+    func update(others: [CarSim], cam: Camera, active: Bool) {
+        for k in 0..<3 {
+            guard k < others.count, active, !muted else { far[k].gain = 0; continue }
+            let c = others[k], d = c.pos - cam.pos, l = max(length(d), 1)
+            far[k] = Far(rpm: c.rpm, load: c.input.throttle, gain: 0.55 * min(1, 7 / l) * smooth(160, 90, l), pan: dot(d / l, cam.right))
+        }
     }
     func say(_ text: String) {
         if muted { return }

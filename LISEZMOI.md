@@ -23,6 +23,16 @@ Lancer : double-clic sur `Rallye du Col.app`. Recompiler : `./build.sh` (Xcode n
 
 Une manette compatible macOS est aussi prise en charge.
 
+## Jouer à plusieurs
+
+Quatre joueurs au plus. Un joueur héberge la course sur son Mac, les autres s'y connectent directement : aucun serveur extérieur.
+
+1. Hôte : **J** sur l'écran titre, puis **Créer une partie**. Si macOS parle de connexions entrantes, cliquez sur **Autoriser**.
+2. Donnez le code à vos amis.
+3. Amis sur le même réseau : **J**, le code, puis la partie dans la liste.
+4. Amis ailleurs : l'hôte clique sur **Ouvrir à Internet** et leur donne l'adresse affichée. Si la box refuse, ouvrez le port UDP 47624 à la main.
+5. L'hôte lance la course avec **Entrée**.
+
 | Dossier | Contenu |
 |---|---|
 | `Sources/` | Jeu, physique, son, interface (Swift) |
