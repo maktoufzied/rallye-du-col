@@ -19,6 +19,27 @@ struct Wheel {
 }
 struct Controls { var throttle: Float = 0; var brake: Float = 0; var steer: Float = 0; var handbrake = false }
 
+/// Réglages de conduite. `raw` est la voiture sans aucune aide.
+struct Handling {
+    var grip: Float = 0         // adhérence ajoutée
+    var rear: Float = 0         // adhérence latérale ajoutée à l'arrière : la voiture tire droit plutôt que de pivoter
+    var abs: Float = 0          // antiblocage : garder des roues qui tournent, donc qui dirigent
+    var tcs: Float = 0          // antipatinage
+    var esc: Float = 0          // stabilité : freine la mise en travers non voulue
+    var steerCap: Float = 0     // braquage limité à ce que les pneus avant acceptent
+    static let raw = Handling()
+    static let game = Handling(grip: 0.35, rear: 0.20, abs: 1, tcs: 0.8, esc: 1.2, steerCap: 1)
+}
+
+/// Clavier : l'appui est tout ou rien, on l'adoucit pour pouvoir doser.
+struct KeyPedals {
+    var steer: Float = 0, throttle: Float = 0
+    mutating func update(_ dt: Float, steer st: Float, up: Bool, speed v: Float) {
+        let back = st == 0 || st * steer < 0
+        steer = approach(steer, st, dt * (back ? 7.5 : lerp(4.2, 2.7, smooth(8, 38, v)))); throttle = approach(throttle, up ? 1 : 0, dt * 6)
+    }
+}
+
 /// Corps rigide, quatre suspensions, pneus à glissement combiné, transmission intégrale.
 final class CarSim {
     let world: World
@@ -32,6 +53,7 @@ final class CarSim {
     var dirt: Float = 0.12, impact: Float = 0, airTime: Float = 0
     var roadIndex = 0
     var frozen = false
+    var tune = Handling.game
     var rivals: [Rival] = [], bumps = 0
     static let ratios: [Float] = [0, 13.2, 9.0, 6.6, 5.1, 4.1, 3.4]
 
@@ -99,7 +121,8 @@ final class CarSim {
         let brk = frozen ? 1 : (reverse ? c.throttle : c.brake)
         if frozen { c.handbrake = true }
         // Braquage dégressif avec la vitesse, plus aide au contre-braquage.
-        let maxS = lerp(0.60, 0.17, smooth(3, 40, v))
+        let free = lerp(0.60, 0.17, smooth(3, 40, v)), useful = atan(2.54 * 9.5 / max(v * v, 1)) + 0.15
+        let maxS = lerp(free, min(free, useful), tune.steerCap)
         var target = c.steer * maxS
         if v > 5 && vf > 0 {
             let slipA = atan2(dot(vel, right), max(vf, 1))
@@ -159,7 +182,7 @@ final class CarSim {
             var N = 46000 * comp + (cv > 0 ? 4300 : 5200) * cv
             if comp > CarSim.travel { N += 210000 * (comp - CarSim.travel) + 6000 * max(cv, 0) }
             N = clampf(N, 0, 46000)
-            let (kind, mu, roll) = surface(at: cp)
+            let (kind, mu0, roll) = surface(at: cp), mu = mu0 * (1 + tune.grip)
             w.surface = kind; w.contact = true; w.contactPoint = cp; w.load = N
 
             let hd = simd_quatf(angle: -w.steer, axis: U).act(F)
@@ -168,13 +191,15 @@ final class CarSim {
             let den = max(abs(vl), 3.5)
             // Intégration implicite de la rotation : stable même à très basse vitesse.
             let hb = c.handbrake && !w.front
-            let Tb = brk * (w.front ? 2700 : 1750) + (hb ? 4200 : 0)
-            var Td = drive / 4 - engineBrake / 4
+            let slipNow = (w.omega * CarSim.radius - vl) / den * (vl < 0 ? -1 : 1)
+            let Tb = brk * (w.front ? 2700 : 1750) * (hb || v < 2 ? 1 : 1 - tune.abs * smooth(0.07, 0.14, -slipNow)) + (hb ? 4200 : 0)
+            var Td = drive / 4 * (1 - tune.tcs * smooth(0.08, 0.20, abs(slipNow)) * smooth(2, 6, v)) - engineBrake / 4
             let axle = w.front ? aF : aR
             Td += (axle - w.omega) * 95 + ((aF + aR) / 2 - axle) * 80
             let kp: Float = 0.115, ap: Float = kind == .gravel ? 0.17 : 0.19
+            let side: Float = w.front || c.handbrake ? 1 : 1 + tune.rear
             func tire(_ om: Float) -> (Float, Float, Float) {
-                let kx = (om * CarSim.radius - vl) / den / kp, ky = -vt / max(abs(vl), 3.0) / ap
+                let kx = (om * CarSim.radius - vl) / den / kp, ky = -vt / max(abs(vl), 3.0) / ap * side
                 let s = (kx * kx + ky * ky).squareRoot()
                 if s < 1e-5 { return (0, 0, s) }
                 let g = s < 1 ? s * (2 - s) : 1 - 0.17 * smooth(1, 5, s)     // la terre reste progressive au-delà du pic
@@ -205,6 +230,14 @@ final class CarSim {
         }
         force -= vel * (0.62 * v)
         if v > 5 { force -= U * (0.55 * v * v) }
+        // Stabilité : on compare la rotation à celle que demande le volant, et on ne retient que l'excès. Le frein à main la coupe.
+        if tune.esc > 0 && !c.handbrake && v > 5 && vf > 0 && wheels.contains(where: { $0.contact }) {
+            let want = clampf(-vf * tan(c.steer * maxS) / 2.54, -9.5 / v, 9.5 / v), have = dot(ang, U), beta = atan2(dot(vel, right), vf)
+            let e = have - want, excess = have * e > 0 ? e : 0
+            // Dérive au-delà de 6 degrés : on ramène le nez vers la trajectoire.
+            let drift = abs(beta) > 0.10 ? beta - (beta > 0 ? 0.10 : -0.10) : 0
+            torque -= U * (tune.esc * smooth(5, 10, v) * CarSim.inertia.y * (excess * 5 + drift * 9))
+        }
         // En l'air, on garde l'assiette alignée sur la trajectoire.
         if !wheels.contains(where: { $0.contact }) && U.y > 0 {
             torque += cross(U, F3(0, 1, 0)) * 2600 - ang * 700

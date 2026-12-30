@@ -138,6 +138,12 @@ Test multiplayer without opening a window: 4 players, simulated packet loss and 
 "./Rallye du Col.app/Contents/MacOS/Rallye" --nettest --loss 0.1 --delay 0.05 --jitter 0.03
 ```
 
+Measure the handling with simulated keyboard drivers, without and with the driving aids (a few seconds):
+
+```bash
+"./Rallye du Col.app/Contents/MacOS/Rallye" --drivetest
+```
+
 ## License
 
 [MIT](LICENSE)

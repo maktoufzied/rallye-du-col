@@ -133,7 +133,7 @@ struct NetPlayer {
 
 /// Une partie à quatre au plus. L'hôte joue et relaie ; les invités ne parlent qu'à lui.
 final class NetSession {
-    static let maxPlayers = 4, defaultPort: UInt16 = 47624, version: UInt16 = 1, timeout = 5.0, patience = 20.0, rate = 30.0
+    static let maxPlayers = 4, defaultPort: UInt16 = 47624, version: UInt16 = 2, timeout = 5.0, patience = 20.0, rate = 30.0
     enum Phase: UInt8 { case lobby = 0, race = 1 }
     enum End { case hostLeft, lost, full, version, noAnswer }
 

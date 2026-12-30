@@ -64,7 +64,7 @@ final class Game {
     let world: World, renderer: Renderer, hud: HUDModel, car: CarSim, rig: CameraRig, audio: Audio
     private var keys = Set<UInt16>(), prevPose: CarPose, clock: Float = 0, countdown: Float = 0, time: Float = 0, penalty: Float = 0
     private var noteIndex = 0, splits: [Float] = [], bestSplits: [Float] = [], msgT: Float = 0, splitT: Float = 0, offT: Float = 0, demoCamT: Float = 0, hudT: Float = 0, stuckT: Float = 0
-    private var userCam = CameraRig.Mode.chase, padPrev = (a: false, b: false, y: false, menu: false), fpsAcc: Float = 0, fpsN = 0, steerKey: Float = 0, thrKey: Float = 0
+    private var userCam = CameraRig.Mode.chase, padPrev = (a: false, b: false, y: false, menu: false), fpsAcc: Float = 0, fpsN = 0, pedals = KeyPedals()
     // Partie en réseau, voir Multi.swift
     var net: NetSession?, lan: Lan?, router: RouterPort?, netTimer: Timer?, activity: NSObjectProtocol?, raceRound: UInt32 = 0, netFinish: Float = -1, ghost: Float = 0
     let field: Field
@@ -87,7 +87,7 @@ final class Game {
     func toTitle() { audio.hush(); car.frozen = false; car.place(at: 500); renderer.particles.reset(); hud.phase = .title; hud.note = nil; hud.message = ""; rig.mode = .trackside; rig.reset(); demoCamT = 0 }
     func start(at s: Float? = nil, side: Float = 0) {
         car.place(at: s ?? world.startS, side: side); car.dirt = 0.12; car.frozen = true; renderer.particles.reset()
-        time = 0; penalty = 0; splits = []; noteIndex = 0; countdown = 3.99; offT = 0; stuckT = 0; steerKey = 0; thrKey = 0
+        time = 0; penalty = 0; splits = []; noteIndex = 0; countdown = 3.99; offT = 0; stuckT = 0; pedals = KeyPedals()
         hud.penalty = 0; hud.splits = []; hud.splitText = ""; hud.message = ""; hud.newRecord = false; hud.phase = .countdown; hud.time = 0
         rig.mode = userCam; rig.reset(); prevPose = car.pose
     }
@@ -188,10 +188,8 @@ final class Game {
         if Game.netTest != nil { return AutoPilot(skill: net?.slot == 0 ? 0.80 : 0.84, lane: gridPlace(net?.slot ?? 0, world).side).drive(car) }
         if Game.selfTest && testStage >= 7 { return AutoPilot(skill: 0.8).drive(car) }
         func d(_ a: UInt16...) -> Bool { a.contains { keys.contains($0) } }
-        // Clavier : on adoucit l'appui pour pouvoir doser le volant.
-        let st: Float = (d(124, 2) ? 1 : 0) - (d(123, 0) ? 1 : 0); let v = length(car.vel), back = st == 0 || st * steerKey < 0
-        steerKey = approach(steerKey, st, dt * (back ? 7.5 : lerp(4.2, 2.7, smooth(8, 38, v)))); let up = d(126, 13); thrKey = approach(thrKey, up ? 1 : 0, dt * 6)
-        var c = Controls(throttle: thrKey, brake: d(125, 1) ? 1 : 0, steer: steerKey, handbrake: d(49))
+        pedals.update(dt, steer: (d(124, 2) ? 1 : 0) - (d(123, 0) ? 1 : 0), up: d(126, 13), speed: length(car.vel))
+        var c = Controls(throttle: pedals.throttle, brake: d(125, 1) ? 1 : 0, steer: pedals.steer, handbrake: d(49))
         if let g = GCController.current?.extendedGamepad {
             let x = g.leftThumbstick.xAxis.value + g.dpad.xAxis.value; if abs(x) > 0.06 { c.steer = clampf(x * (0.55 + 0.45 * abs(x)), -1, 1) }
             c.throttle = max(c.throttle, g.rightTrigger.value); c.brake = max(c.brake, g.leftTrigger.value); if g.buttonA.isPressed || g.rightShoulder.isPressed { c.handbrake = true }
